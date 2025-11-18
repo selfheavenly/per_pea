@@ -10,6 +10,7 @@
 #include <limits>
 #include <queue>
 #include <chrono>
+#include <cstdint>
 
 namespace tsp {
 
@@ -34,53 +35,86 @@ public:
     // DFS with upper + lower bounds
     static BranchAndBoundSolution solveDFSBounds(const TSPInstance& instance,
                                                  int timeout_sec,
-                                                 double initial_upper = std::numeric_limits<double>::infinity());
+                                                 double initial_upper = std::numeric_limits<double>::infinity(),
+                                                 const std::string& lower_bound_type = "simple");
 
-    // BFS with upper bound only
+    // BFS with upper bound only (uses bitmask for memory efficiency)
     static BranchAndBoundSolution solveBFSUpper(const TSPInstance& instance,
                                                 int timeout_sec,
                                                 double initial_upper = std::numeric_limits<double>::infinity());
 
-    // BFS with upper + lower bounds
+    // BFS with upper + lower bounds (uses bitmask)
     static BranchAndBoundSolution solveBFSBounds(const TSPInstance& instance,
                                                  int timeout_sec,
-                                                 double initial_upper = std::numeric_limits<double>::infinity());
+                                                 double initial_upper = std::numeric_limits<double>::infinity(),
+                                                 const std::string& lower_bound_type = "simple");
 
-    // Lowest-cost-first with upper bound
+    // Lowest-cost-first with upper bound (uses bitmask)
     static BranchAndBoundSolution solveLowestCostUpper(const TSPInstance& instance,
                                                        int timeout_sec,
                                                        double initial_upper = std::numeric_limits<double>::infinity());
 
-    // Lowest-cost-first with bounds
+    // Lowest-cost-first with bounds (uses bitmask)
     static BranchAndBoundSolution solveLowestCostBounds(const TSPInstance& instance,
                                                         int timeout_sec,
-                                                        double initial_upper = std::numeric_limits<double>::infinity());
+                                                        double initial_upper = std::numeric_limits<double>::infinity(),
+                                                        const std::string& lower_bound_type = "simple");
 
 private:
-    struct Node {
+    // DFS node structure (full state for backtracking)
+    struct DFSNode {
         std::vector<int> path;
         std::vector<bool> visited;
         double cost;
         double lower_bound;
+    };
 
-        bool operator>(const Node& other) const {
+    // BFS/PQ node structure (compact with bitmask)
+    struct CompactNode {
+        uint64_t visited_mask;  // Bitmask for visited cities (supports up to 64 cities)
+        int last_city;
+        double cost;
+        double lower_bound;
+
+        // Path reconstruction - only store parent indices
+        int parent_idx;
+
+        bool operator>(const CompactNode& other) const {
             return lower_bound > other.lower_bound;
         }
     };
 
-    // Calculate simple lower bound (sum of two smallest edges from each unvisited city)
+    // Calculate lower bound based on type
     static double calculateLowerBound(const TSPInstance& instance,
                                      const std::vector<int>& path,
                                      const std::vector<bool>& visited,
-                                     double current_cost);
+                                     double current_cost,
+                                     const std::string& type);
 
+    // Simple heuristic lower bound
+    static double calculateSimpleLowerBound(const TSPInstance& instance,
+                                           const std::vector<int>& path,
+                                           const std::vector<bool>& visited,
+                                           double current_cost);
+
+    // MST-based lower bound (Prim's algorithm on remaining cities)
+    static double calculateMSTLowerBound(const TSPInstance& instance,
+                                        const std::vector<int>& path,
+                                        const std::vector<bool>& visited,
+                                        double current_cost);
+
+    // DFS recursive helper
     static void dfsRecursive(const TSPInstance& instance,
-                            Node& node,
+                            DFSNode& node,
                             BranchAndBoundSolution& solution,
                             double& upper_bound,
                             bool use_lower_bound,
+                            const std::string& lower_bound_type,
                             const std::chrono::steady_clock::time_point& deadline,
                             bool& timed_out);
+
+    // Reconstruct path from compact nodes
+    static std::vector<int> reconstructPath(const std::vector<CompactNode>& nodes, int final_idx);
 };
 
 } // namespace tsp

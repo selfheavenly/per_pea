@@ -80,8 +80,7 @@ void ResultWriter::writeToCSV(const std::string& filename,
         file << ",";
 
         // Performance metrics
-        file << std::fixed << std::setprecision(3) << result.execution_time << ","
-             << result.peak_memory_kb << ",";
+        file << std::fixed << std::setprecision(3) << result.execution_time << ",";
 
         // Optimal tour (quoted, compact format)
         file << "\"";

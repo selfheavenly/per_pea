@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(pea_tsp_2 LANGUAGES CXX)
+project(pea_tsp_3 LANGUAGES CXX)
 
 # ----------------------------------------------------------------------
 # C++ standard
@@ -20,7 +20,6 @@ set(CORE_SOURCES
         src/config.cpp
         src/tsp_instance.cpp
         src/result_writer.cpp
-        src/memory_tracker.cpp
         src/tester.cpp
 )
 
@@ -28,7 +27,6 @@ set(CORE_HEADERS
         src/config.h
         src/tsp_instance.h
         src/result_writer.h
-        src/memory_tracker.h
         src/tester.h
 )
 
@@ -37,8 +35,8 @@ set(ALGORITHM_SOURCES
         src/algorithms/branch_and_bound_solver.cpp
         src/algorithms/nearest_neighbor_solver.cpp
         src/algorithms/monte_carlo_solver.cpp
-        src/memory_tracker.cpp
-        src/memory_tracker.h
+        src/algorithms/tabu_search_solver.cpp
+        src/algorithms/simulated_annealing_solver.cpp
 )
 
 set(ALGORITHM_HEADERS
@@ -46,6 +44,8 @@ set(ALGORITHM_HEADERS
         src/algorithms/branch_and_bound_solver.h
         src/algorithms/nearest_neighbor_solver.h
         src/algorithms/monte_carlo_solver.h
+        src/algorithms/tabu_search_solver.h
+        src/algorithms/simulated_annealing_solver.h
 )
 
 # ----------------------------------------------------------------------

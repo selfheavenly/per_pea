@@ -26,7 +26,6 @@ namespace tsp {
         std::vector<int> found_tour;
 
         double execution_time = 0.0;  // milliseconds
-        size_t peak_memory_kb = 0;    // peak memory usage in KB
         double absolute_error = 0.0;
         double relative_error = 0.0;
         double relative_error_percent = 0.0;

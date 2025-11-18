@@ -8,6 +8,9 @@ namespace tsp {
 
 BruteForceSolution BruteForceSolver::solveDFS(const TSPInstance& instance, int timeout_sec) {
     BruteForceSolution solution;
+    // CRITICAL FIX: Initialize to infinity so first tour can be stored
+    solution.cost = std::numeric_limits<double>::infinity();
+
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(timeout_sec);
     bool timed_out = false;
 
@@ -39,8 +42,10 @@ void BruteForceSolver::dfsRecursive(const TSPInstance& instance,
     // If all cities visited, complete the tour
     if (state.path.size() == static_cast<size_t>(instance.size)) {
         int last = state.path.back();
+        // CRITICAL FIX: Add return edge to start
         double total_cost = state.cost + instance.distance_matrix[last][0];
 
+        // CRITICAL FIX: Update best inside the leaf node
         if (total_cost < best.cost) {
             best.cost = total_cost;
             best.tour = state.path;
@@ -61,6 +66,7 @@ void BruteForceSolver::dfsRecursive(const TSPInstance& instance,
 
             if (timed_out) return;
 
+            // Backtrack
             state.cost = old_cost;
             state.visited[next] = false;
             state.path.pop_back();
@@ -70,6 +76,9 @@ void BruteForceSolver::dfsRecursive(const TSPInstance& instance,
 
 BruteForceSolution BruteForceSolver::solveBFS(const TSPInstance& instance, int timeout_sec) {
     BruteForceSolution solution;
+    // CRITICAL FIX: Initialize to infinity
+    solution.cost = std::numeric_limits<double>::infinity();
+
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(timeout_sec);
 
     std::queue<BFSState> q;
@@ -95,6 +104,7 @@ BruteForceSolution BruteForceSolver::solveBFS(const TSPInstance& instance, int t
         // Complete tour?
         if (current.path.size() == static_cast<size_t>(instance.size)) {
             int last = current.path.back();
+            // CRITICAL FIX: Add return edge
             double total_cost = current.cost + instance.distance_matrix[last][0];
 
             if (total_cost < solution.cost) {
@@ -122,15 +132,27 @@ BruteForceSolution BruteForceSolver::solveBFS(const TSPInstance& instance, int t
     return solution;
 }
 
-BruteForceSolution BruteForceSolver::solveNextPermutation(const TSPInstance& instance, int timeout_sec) {
+    BruteForceSolution BruteForceSolver::solveNextPermutation(const TSPInstance& instance, int timeout_sec) {
     BruteForceSolution solution;
+    solution.cost = std::numeric_limits<double>::infinity();
+
+    if (instance.size == 0) {
+        solution.cost = 0; // Or 0, depending on definition
+        return solution;
+    }
+    if (instance.size == 1) {
+        solution.cost = 0;
+        solution.tour = {0};
+        return solution;
+    }
+
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(timeout_sec);
 
-    // Create initial permutation (excluding city 0 which is fixed start)
     std::vector<int> perm;
     for (int i = 1; i < instance.size; ++i) {
         perm.push_back(i);
     }
+    std::sort(perm.begin(), perm.end());
 
     do {
         if (std::chrono::steady_clock::now() >= deadline) {
@@ -140,7 +162,6 @@ BruteForceSolution BruteForceSolver::solveNextPermutation(const TSPInstance& ins
 
         solution.nodes_explored++;
 
-        // Calculate tour cost (starting and ending at city 0)
         double cost = instance.distance_matrix[0][perm[0]];
         for (size_t i = 0; i < perm.size() - 1; ++i) {
             cost += instance.distance_matrix[perm[i]][perm[i + 1]];
@@ -149,8 +170,7 @@ BruteForceSolution BruteForceSolver::solveNextPermutation(const TSPInstance& ins
 
         if (cost < solution.cost) {
             solution.cost = cost;
-            solution.tour.clear();
-            solution.tour.push_back(0);
+            solution.tour = {0};
             solution.tour.insert(solution.tour.end(), perm.begin(), perm.end());
         }
 

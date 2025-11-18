@@ -1,12 +1,10 @@
-//
-// Created by Kamil Sobierajski on 02/11/2025.
-//
-
 #include "tester.h"
 #include "algorithms/brute_force_solver.h"
 #include "algorithms/branch_and_bound_solver.h"
 #include "algorithms/nearest_neighbor_solver.h"
 #include "algorithms/monte_carlo_solver.h"
+#include "algorithms/tabu_search_solver.h"
+#include "algorithms/simulated_annealing_solver.h"
 #include <iostream>
 #include <iomanip>
 #include <chrono>
@@ -15,12 +13,14 @@
 #include <ctime>
 #include <set>
 #include <cmath>
+#include <fstream>
 
 namespace tsp {
 
 Tester::Tester(const Config& config) : config_(config) {
-    // Ensure output directory exists
     std::filesystem::create_directories(config_.output_dir);
+    output_file_ = generateOutputFilename();
+    initializeOutputFile();
 }
 
 std::string Tester::getCurrentTimestamp() {
@@ -36,7 +36,6 @@ std::string Tester::getCurrentTimestamp() {
 std::string Tester::generateOutputFilename() const {
     std::string timestamp = getCurrentTimestamp();
 
-    // Count unique datasets
     std::set<std::string> unique_datasets;
     for (const auto& test : config_.tests) {
         for (const auto& ds : test.datasets) {
@@ -44,7 +43,6 @@ std::string Tester::generateOutputFilename() const {
         }
     }
 
-    // Create descriptive filename
     std::ostringstream oss;
     oss << config_.output_dir << "/"
         << "results_"
@@ -56,14 +54,135 @@ std::string Tester::generateOutputFilename() const {
     return oss.str();
 }
 
+void Tester::initializeOutputFile() {
+    std::ofstream file(output_file_);
+    if (!file.is_open()) {
+        std::cerr << "[WARNING] Error: Cannot create output file: " << output_file_ << "\n";
+        return;
+    }
+
+    std::set<std::string> potential_params = {
+        "nodes_explored", "nodes_pruned", "timeout", "iterations",
+        "branches_explored", "tours_sampled", "unique_tours",
+        "early_stopped", "initial_upper", "lower_bound", "permutations",
+        "moves_evaluated", "tabu_overrides", "tabu_tenure", "max_iterations",
+        "accepted_moves", "rejected_moves", "worse_accepted", "initial_temp",
+        "final_temp", "cooling_scheme"
+    };
+
+    file << "Instance,Size,Method,Optimal,Found,Error_abs,Error_rel_%,"
+         << "Time_ms,Optimal_tour,Found_tour";
+
+    for (const auto& param : potential_params) {
+        file << "," << param;
+    }
+    file << "\n";
+
+    file.close();
+
+    std::cout << "[OK] Output file initialized: " << output_file_ << "\n";
+}
+
+void Tester::saveIncrementalResult(const Result& result) {
+    std::ofstream file(output_file_, std::ios::app);
+    if (!file.is_open()) {
+        std::cerr << "[WARNING] Warning: Cannot append to output file\n";
+        return;
+    }
+
+    std::vector<std::string> param_keys = {
+        "nodes_explored", "nodes_pruned", "timeout", "iterations",
+        "branches_explored", "tours_sampled", "unique_tours",
+        "early_stopped", "initial_upper", "lower_bound", "permutations",
+        "moves_evaluated", "tabu_overrides", "tabu_tenure", "max_iterations",
+        "accepted_moves", "rejected_moves", "worse_accepted", "initial_temp",
+        "final_temp", "cooling_scheme"
+    };
+
+    bool has_solution = std::isfinite(result.found_value) &&
+                       result.found_value < std::numeric_limits<double>::infinity();
+
+    file << result.instance_name << ","
+         << result.instance_size << ","
+         << result.method_name << ",";
+
+    if (result.optimal_value > 0 && std::isfinite(result.optimal_value)) {
+        file << std::fixed << std::setprecision(2) << result.optimal_value;
+    } else {
+        file << "N/A";
+    }
+    file << ",";
+
+    if (has_solution) {
+        file << std::fixed << std::setprecision(2) << result.found_value;
+    } else {
+        file << "NO_SOLUTION";
+    }
+    file << ",";
+
+    if (result.optimal_value > 0 && std::isfinite(result.optimal_value) && has_solution) {
+        file << std::fixed << std::setprecision(2) << result.absolute_error << ","
+             << std::fixed << std::setprecision(4) << result.relative_error_percent;
+    } else {
+        file << "N/A,N/A";
+    }
+    file << ",";
+
+    file << std::fixed << std::setprecision(3) << result.execution_time << ",";
+
+    file << "\"";
+    if (!result.optimal_tour.empty() && result.optimal_tour.size() < 20) {
+        for (size_t i = 0; i < result.optimal_tour.size(); i++) {
+            if (i > 0) file << "-";
+            file << result.optimal_tour[i];
+        }
+    } else if (!result.optimal_tour.empty()) {
+        file << result.optimal_tour[0] << "-...-"
+             << result.optimal_tour[result.optimal_tour.size()-1];
+    } else {
+        file << "N/A";
+    }
+    file << "\",";
+
+    file << "\"";
+    if (has_solution && !result.found_tour.empty()) {
+        if (result.found_tour.size() < 20) {
+            for (size_t i = 0; i < result.found_tour.size(); i++) {
+                if (i > 0) file << "-";
+                file << result.found_tour[i];
+            }
+        } else {
+            file << result.found_tour[0] << "-...-"
+                 << result.found_tour[result.found_tour.size()-1];
+        }
+    } else {
+        file << "NO_SOLUTION";
+    }
+    file << "\"";
+
+    for (const auto& key : param_keys) {
+        file << ",";
+        auto it = result.method_parameters.find(key);
+        if (it != result.method_parameters.end()) {
+            file << it->second;
+        }
+    }
+
+    file << "\n";
+    file.flush();
+    file.close();
+}
+
 void Tester::runAll() {
-    std::cout << "\n🚀 Starting TSP Benchmark Suite\n";
+    std::cout << "\n[START] Starting TSP Benchmark Suite\n";
     std::cout << "================================\n";
     std::cout << "Tests: " << config_.tests.size()
-              << " | Datasets: " << config_.dataset_map.size() << "\n\n";
+              << " | Datasets: " << config_.dataset_map.size() << "\n";
+    std::cout << "Results saving to: " << output_file_ << "\n\n";
 
     int test_num = 0;
     int total_tests = config_.tests.size();
+    int completed_tests = 0;
 
     for (const auto& test : config_.tests) {
         test_num++;
@@ -77,29 +196,25 @@ void Tester::runAll() {
         for (const auto& dataset_name : test.datasets) {
             auto it = config_.dataset_map.find(dataset_name);
             if (it == config_.dataset_map.end()) {
-                std::cerr << "⚠️  Warning: Dataset '" << dataset_name << "' not found\n";
+                std::cerr << "[WARNING] Warning: Dataset '" << dataset_name << "' not found\n";
                 continue;
             }
 
             const Dataset& dataset = it->second;
             runTest(test, dataset);
+            completed_tests++;
         }
     }
 
-    // Write all results to single file
-    std::string output_file = generateOutputFilename();
-    ResultWriter::writeToCSV(output_file, all_results_);
-
-    std::cout << "\n✅ All tests completed!\n";
-    std::cout << "Results saved to: " << output_file << "\n";
-    std::cout << "Total results: " << all_results_.size() << "\n\n";
+    std::cout << "\n[OK] All tests completed!\n";
+    std::cout << "Results saved to: " << output_file_ << "\n";
+    std::cout << "Total completed: " << completed_tests << "\n\n";
 }
 
 void Tester::runTest(const Test& test, const Dataset& dataset) {
-    // Load instance
     TSPInstance instance;
     if (!loadInstance(dataset.path, instance)) {
-        std::cerr << "❌ Failed to load: " << dataset.path << "\n";
+        std::cerr << "[ERROR] Failed to load: " << dataset.path << "\n";
         return;
     }
 
@@ -108,136 +223,28 @@ void Tester::runTest(const Test& test, const Dataset& dataset) {
                   << " (n=" << instance.size << ")\n";
     }
 
-    // Check if we need snapshots
-    bool use_snapshots = !config_.snapshots.times.empty();
+    Result result = executeSolver(test, instance);
 
-    if (use_snapshots) {
-        runTestWithSnapshots(test, dataset, instance);
-    } else {
-        // Run multiple times if count > 1
-        for (int run = 0; run < dataset.count; ++run) {
-            if (config_.show_progress && dataset.count > 1) {
-                std::cout << "    Run " << (run + 1) << "/" << dataset.count << "... ";
-                std::cout.flush();
-            }
-
-            // Create memory tracker
-            MemoryTracker mem_tracker;
-
-            Result result = executeSolver(test, instance);
-
-            // Get peak memory after execution
-            result.peak_memory_kb = mem_tracker.getPeakMemoryKB();
-
-            result.instance_name = dataset.name;
-            result.instance_size = instance.size;
-            result.method_name = test.solver + "::" + test.variant;
-
-            if (dataset.optimal) {
-                result.optimal_value = *dataset.optimal;
-            } else if (instance.optimal_length) {
-                result.optimal_value = *instance.optimal_length;
-            }
-
-            if (instance.optimal_tour) {
-                result.optimal_tour = *instance.optimal_tour;
-            }
-
-            calculateErrors(result);
-
-            // Add run number if multiple runs
-            if (dataset.count > 1) {
-                result.method_parameters["run"] = std::to_string(run + 1);
-            }
-
-            all_results_.push_back(result);
-
-            if (config_.show_progress && dataset.count > 1) {
-                std::cout << result.execution_time << " ms\n";
-            }
-        }
-
-        if (!config_.show_progress || dataset.count == 1) {
-            displayResult(all_results_.back(), dataset, test, instance);
-        } else {
-            // Calculate average for multiple runs
-            double avg_time = 0.0;
-            for (size_t i = all_results_.size() - dataset.count; i < all_results_.size(); ++i) {
-                avg_time += all_results_[i].execution_time;
-            }
-            avg_time /= dataset.count;
-            std::cout << "    Average time: " << std::fixed << std::setprecision(3)
-                      << avg_time << " ms\n";
-        }
-    }
-}
-
-void Tester::runTestWithSnapshots(const Test& test, const Dataset& dataset, const TSPInstance& instance) {
-    if (config_.show_progress) {
-        std::cout << "  Running with " << config_.snapshots.times.size()
-                  << " snapshots...\n";
-    }
-
-    MemoryTracker mem_tracker;
-    std::vector<Result> snapshots;
-    Result final_result = executeSolverWithSnapshots(test, instance, snapshots);
-    final_result.peak_memory_kb = mem_tracker.getPeakMemoryKB();
-
-    final_result.instance_name = dataset.name;
-    final_result.instance_size = instance.size;
-    final_result.method_name = test.solver + "::" + test.variant;
+    result.instance_name = dataset.name;
+    result.instance_size = instance.size;
+    result.method_name = test.solver + "::" + test.variant;
 
     if (dataset.optimal) {
-        final_result.optimal_value = *dataset.optimal;
+        result.optimal_value = static_cast<double>(*dataset.optimal);
     } else if (instance.optimal_length) {
-        final_result.optimal_value = *instance.optimal_length;
+        result.optimal_value = *instance.optimal_length;
     }
 
     if (instance.optimal_tour) {
-        final_result.optimal_tour = *instance.optimal_tour;
+        result.optimal_tour = *instance.optimal_tour;
     }
 
-    calculateErrors(final_result);
-    final_result.method_parameters["snapshot"] = "final";
+    calculateErrors(result);
+    saveIncrementalResult(result);
 
-    // Set optimal values for snapshots
-    for (auto& snap : snapshots) {
-        snap.instance_name = dataset.name;
-        snap.instance_size = instance.size;
-        snap.method_name = test.solver + "::" + test.variant;
-        snap.optimal_value = final_result.optimal_value;
-        snap.optimal_tour = final_result.optimal_tour;
-        calculateErrors(snap);
+    if (config_.show_progress) {
+        displayResult(result, dataset, test, instance);
     }
-
-    displayResult(final_result, dataset, test, instance);
-
-    // Add final result
-    all_results_.push_back(final_result);
-
-    // Add snapshots
-    for (const auto& snap : snapshots) {
-        all_results_.push_back(snap);
-    }
-
-    if (config_.show_progress && !snapshots.empty()) {
-        std::cout << "  Recorded " << snapshots.size() << " snapshot(s)\n";
-    }
-}
-
-Result Tester::executeSolverWithSnapshots(const Test& test,
-                                         const TSPInstance& instance,
-                                         std::vector<Result>& snapshots) {
-    // For now, just run normally
-    // Full snapshot support requires modifying each solver
-    Result result = executeSolver(test, instance);
-
-    // Note: Full snapshot implementation would require:
-    // 1. Modifying each solver to accept a callback function
-    // 2. The callback saves current best solution at snapshot times
-    // 3. Solvers pause execution, call callback, then resume
-
-    return result;
 }
 
 bool Tester::loadInstance(const std::string& filepath, TSPInstance& instance) {
@@ -248,31 +255,29 @@ Result Tester::executeSolver(const Test& test, const TSPInstance& instance) {
     Result result;
     auto start = std::chrono::high_resolution_clock::now();
 
-    // Brute Force
     if (test.solver == "brute-force") {
         if (test.variant == "dfs") {
             auto sol = BruteForceSolver::solveDFS(instance, test.timeout);
-            result.found_tour = sol.tour;
+            result.found_tour = std::move(sol.tour);
             result.found_value = sol.cost;
             result.method_parameters["nodes_explored"] = std::to_string(sol.nodes_explored);
             result.method_parameters["timeout"] = sol.timeout ? "yes" : "no";
         }
         else if (test.variant == "bfs") {
             auto sol = BruteForceSolver::solveBFS(instance, test.timeout);
-            result.found_tour = sol.tour;
+            result.found_tour = std::move(sol.tour);
             result.found_value = sol.cost;
             result.method_parameters["nodes_explored"] = std::to_string(sol.nodes_explored);
             result.method_parameters["timeout"] = sol.timeout ? "yes" : "no";
         }
         else if (test.variant == "next_permutation") {
             auto sol = BruteForceSolver::solveNextPermutation(instance, test.timeout);
-            result.found_tour = sol.tour;
+            result.found_tour = std::move(sol.tour);
             result.found_value = sol.cost;
             result.method_parameters["permutations"] = std::to_string(sol.nodes_explored);
             result.method_parameters["timeout"] = sol.timeout ? "yes" : "no";
         }
     }
-    // Branch and Bound
     else if (test.solver == "branch-and-bound") {
         double initial_upper = std::numeric_limits<double>::infinity();
         if (test.initial_upper) {
@@ -304,13 +309,12 @@ Result Tester::executeSolver(const Test& test, const TSPInstance& instance) {
             sol = BranchAndBoundSolver::solveLowestCostBounds(instance, test.timeout, initial_upper);
         }
 
-        result.found_tour = sol.tour;
+        result.found_tour = std::move(sol.tour);
         result.found_value = sol.cost;
         result.method_parameters["nodes_explored"] = std::to_string(sol.nodes_explored);
         result.method_parameters["nodes_pruned"] = std::to_string(sol.nodes_pruned);
         result.method_parameters["timeout"] = sol.timeout ? "yes" : "no";
     }
-    // Nearest Neighbor
     else if (test.solver == "nearest-neighbor") {
         NearestNeighborSolution sol;
         if (test.variant == "default") {
@@ -326,14 +330,13 @@ Result Tester::executeSolver(const Test& test, const TSPInstance& instance) {
             sol = NearestNeighborSolver::solveMultiStartBranching(instance);
         }
 
-        result.found_tour = sol.tour;
+        result.found_tour = std::move(sol.tour);
         result.found_value = sol.cost;
         result.method_parameters["iterations"] = std::to_string(sol.iterations);
         if (sol.branches_explored > 0) {
             result.method_parameters["branches_explored"] = std::to_string(sol.branches_explored);
         }
     }
-    // Monte Carlo
     else if (test.solver == "random") {
         if (test.variant == "monte_carlo") {
             int max_unique = test.max_unique_tours ? *test.max_unique_tours : 0;
@@ -344,7 +347,7 @@ Result Tester::executeSolver(const Test& test, const TSPInstance& instance) {
                                               test.deduplicate,
                                               max_unique, early_stop);
 
-            result.found_tour = sol.tour;
+            result.found_tour = std::move(sol.tour);
             result.found_value = sol.cost;
             result.method_parameters["tours_sampled"] = std::to_string(sol.tours_sampled);
             if (test.deduplicate) {
@@ -353,6 +356,57 @@ Result Tester::executeSolver(const Test& test, const TSPInstance& instance) {
             result.method_parameters["timeout"] = sol.timeout ? "yes" : "no";
             result.method_parameters["early_stopped"] = sol.early_stopped ? "yes" : "no";
         }
+    }
+    else if (test.solver == "tabu-search") {
+        int tabu_tenure = test.tabu_tenure ? *test.tabu_tenure : -1;
+        int max_iterations = test.max_iterations ? *test.max_iterations : -1;
+        int tenure_variation = test.tenure_variation ? *test.tenure_variation : 0;
+
+        auto sol = TabuSearch::solve(instance, test.timeout, tabu_tenure, max_iterations, true, tenure_variation);
+
+        result.found_tour = std::move(sol.tour);
+        result.found_value = sol.cost;
+        result.method_parameters["iterations"] = std::to_string(sol.iterations);
+        result.method_parameters["moves_evaluated"] = std::to_string(sol.moves_evaluated);
+        result.method_parameters["tabu_overrides"] = std::to_string(sol.tabu_overrides);
+        result.method_parameters["timeout"] = sol.timeout ? "yes" : "no";
+
+        if (tabu_tenure > 0) {
+            result.method_parameters["tabu_tenure"] = std::to_string(tabu_tenure);
+        }
+        if (max_iterations > 0) {
+            result.method_parameters["max_iterations"] = std::to_string(max_iterations);
+        }
+    }
+    else if (test.solver == "simulated-annealing") {
+        CoolingScheme scheme = CoolingScheme::GEOMETRIC;
+        if (test.cooling_scheme) {
+            if (*test.cooling_scheme == "geometric") scheme = CoolingScheme::GEOMETRIC;
+            else if (*test.cooling_scheme == "linear") scheme = CoolingScheme::LINEAR;
+            else if (*test.cooling_scheme == "logarithmic") scheme = CoolingScheme::LOGARITHMIC;
+            else if (*test.cooling_scheme == "exponential") scheme = CoolingScheme::EXPONENTIAL;
+        }
+
+        double initial_temp = test.initial_temperature ? *test.initial_temperature : -1.0;
+        double alpha = test.alpha ? *test.alpha : 0.995;
+        double min_temp = test.min_temperature ? *test.min_temperature : 0.01;
+        int iter_per_temp = test.iterations_per_temp ? *test.iterations_per_temp : -1;
+
+        auto sol = SimulatedAnnealing::solve(
+            instance, test.timeout, scheme, initial_temp, alpha, min_temp,
+            iter_per_temp, config_.random_seed
+        );
+
+        result.found_tour = std::move(sol.tour);
+        result.found_value = sol.cost;
+        result.method_parameters["iterations"] = std::to_string(sol.iterations);
+        result.method_parameters["accepted_moves"] = std::to_string(sol.accepted_moves);
+        result.method_parameters["rejected_moves"] = std::to_string(sol.rejected_moves);
+        result.method_parameters["worse_accepted"] = std::to_string(sol.worse_accepted);
+        result.method_parameters["initial_temp"] = std::to_string(sol.initial_temperature);
+        result.method_parameters["final_temp"] = std::to_string(sol.final_temperature);
+        result.method_parameters["cooling_scheme"] = SimulatedAnnealing::getCoolingSchemeString(scheme);
+        result.method_parameters["timeout"] = sol.timeout ? "yes" : "no";
     }
 
     auto end = std::chrono::high_resolution_clock::now();
@@ -402,7 +456,7 @@ void Tester::displayResult(const Result& result, const Dataset& dataset, const T
                        result.found_value < std::numeric_limits<double>::infinity();
 
     std::cout << "\n";
-    std::cout << "  📊 Results for: " << dataset.name << "\n";
+    std::cout << "  [RESULTS] Results for: " << dataset.name << "\n";
     std::cout << "  " << std::string(50, '-') << "\n";
     std::cout << "  Instance:       " << dataset.path << "\n";
     std::cout << "  Method:         " << result.method_name << "\n";
@@ -429,8 +483,6 @@ void Tester::displayResult(const Result& result, const Dataset& dataset, const T
 
     std::cout << "  Time:           " << std::fixed << std::setprecision(3)
               << result.execution_time << " ms\n";
-
-    std::cout << "  Memory:         " << result.peak_memory_kb << " KB\n";
 
     if (result.optimal_value > 0 && has_solution) {
         std::cout << "  Error:          " << std::fixed << std::setprecision(2)

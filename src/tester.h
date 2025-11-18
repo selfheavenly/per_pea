@@ -8,10 +8,8 @@
 #include "config.h"
 #include "tsp_instance.h"
 #include "result_writer.h"
-#include "memory_tracker.h"
 #include <string>
 #include <vector>
-#include <memory>
 #include <chrono>
 
 namespace tsp {
@@ -25,22 +23,16 @@ namespace tsp {
 
     private:
         const Config& config_;
-        std::vector<Result> all_results_;  // Collect all results
+        std::string output_file_;  // Output filename (created once)
 
         // Run single test on single dataset
         void runTest(const Test& test, const Dataset& dataset);
-
-        // Run test with snapshots
-        void runTestWithSnapshots(const Test& test, const Dataset& dataset, const TSPInstance& instance);
 
         // Load TSP instance from file
         bool loadInstance(const std::string& filepath, TSPInstance& instance);
 
         // Dispatch to appropriate solver
         Result executeSolver(const Test& test, const TSPInstance& instance);
-
-        // Execute solver with snapshot support
-        Result executeSolverWithSnapshots(const Test& test, const TSPInstance& instance, std::vector<Result>& snapshots);
 
         // Get initial upper bound for B&B
         double getInitialUpperBound(const std::string& method, const TSPInstance& instance);
@@ -59,6 +51,12 @@ namespace tsp {
 
         // Get current timestamp string
         static std::string getCurrentTimestamp();
+
+        // Write incremental result immediately after each test
+        void saveIncrementalResult(const Result& result);
+
+        // Initialize output file with header
+        void initializeOutputFile();
     };
 
 } // namespace tsp
