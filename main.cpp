@@ -8,7 +8,7 @@
 #include <exception>
 
 int main(int argc, char* argv[]) {
-    std::string config_path = "config.yaml";
+    std::string config_path = "config-fuller.yaml";
 
     // Allow custom config path via command line
     if (argc > 1) {

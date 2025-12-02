@@ -46,6 +46,9 @@ namespace tsp {
         std::optional<double> alpha;
         std::optional<double> min_temperature;
         std::optional<int> iterations_per_temp;
+        std::optional<double> beta;
+        std::optional<double> rho;
+        std::optional<int> num_ants;
     };
 
     struct Config {

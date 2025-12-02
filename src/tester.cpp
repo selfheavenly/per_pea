@@ -5,6 +5,7 @@
 #include "algorithms/monte_carlo_solver.h"
 #include "algorithms/tabu_search_solver.h"
 #include "algorithms/simulated_annealing_solver.h"
+#include "algorithms/aco_solver.h"
 #include <iostream>
 #include <iomanip>
 #include <chrono>
@@ -407,6 +408,46 @@ Result Tester::executeSolver(const Test& test, const TSPInstance& instance) {
         result.method_parameters["final_temp"] = std::to_string(sol.final_temperature);
         result.method_parameters["cooling_scheme"] = SimulatedAnnealing::getCoolingSchemeString(scheme);
         result.method_parameters["timeout"] = sol.timeout ? "yes" : "no";
+    }
+    else if (test.solver == "aco") {
+        // Parse pheromone update scheme from variant
+        PheromoneUpdateScheme scheme = PheromoneUpdateScheme::CAS;
+        if (test.variant == "cas") {
+            scheme = PheromoneUpdateScheme::CAS;
+        } else if (test.variant == "das") {
+            scheme = PheromoneUpdateScheme::DAS;
+        } else if (test.variant == "qas") {
+            scheme = PheromoneUpdateScheme::QAS;
+        }
+
+        // Get parameters with defaults matching requirements
+        // Default: α=1, β=3, ρ=0.5, m=n
+        double alpha = test.alpha ? *test.alpha : 1.0;
+        double beta = test.beta ? *test.beta : 3.0;
+        double rho = test.rho ? *test.rho : 0.5;
+        int num_ants = test.num_ants ? *test.num_ants : -1;  // -1 means m=n
+
+        auto sol = ACOSolver::solve(
+            instance, test.timeout, alpha, beta, rho, num_ants, scheme, config_.random_seed
+        );
+
+        result.found_tour = std::move(sol.tour);
+        result.found_value = sol.cost;
+
+        // Track all statistics for result CSV
+        result.method_parameters["iterations"] = std::to_string(sol.iterations);
+        result.method_parameters["best_iteration"] = std::to_string(sol.best_iteration);
+        result.method_parameters["alpha"] = std::to_string(alpha);
+        result.method_parameters["beta"] = std::to_string(beta);
+        result.method_parameters["rho"] = std::to_string(rho);
+        result.method_parameters["num_ants"] = std::to_string(num_ants);
+        result.method_parameters["scheme"] = sol.scheme_name;
+        result.method_parameters["avg_tour_length"] = std::to_string(sol.avg_tour_length);
+        result.method_parameters["timeout"] = sol.timeout ? "yes" : "no";
+
+        if (sol.stagnation_count > 0) {
+            result.method_parameters["stagnation"] = std::to_string(sol.stagnation_count);
+        }
     }
 
     auto end = std::chrono::high_resolution_clock::now();

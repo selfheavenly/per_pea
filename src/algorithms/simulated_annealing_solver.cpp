@@ -9,6 +9,7 @@
 #include <cmath>
 #include <limits>
 #include <random>
+#include <iostream>
 
 namespace tsp {
 
@@ -28,16 +29,62 @@ double SimulatedAnnealing::calculateCost(const std::vector<int>& tour, const TSP
     return cost;
 }
 
-double SimulatedAnnealing::calculate2OptDelta(const std::vector<int>& tour, int i, int j, const TSPInstance& instance) {
+// Uproszczona delta dla TSP (symetrycznego) - liczy tylko brzegi
+double SimulatedAnnealing::calculate2OptDeltaTSP(const std::vector<int>& tour, int i, int j,
+                                                  const TSPInstance& instance) {
     const int n = static_cast<int>(tour.size());
-    const int a = tour[(i - 1 + n) % n];
+
+    const int prev_i = (i - 1 + n) % n;
+    const int next_j = (j + 1) % n;
+
+    const int a = tour[prev_i];
     const int b = tour[i];
     const int c = tour[j];
-    const int d = tour[(j + 1) % n];
+    const int d = tour[next_j];
 
+    // Dla TSP symetrycznego wystarczy sprawdzić brzegi
     const double removed = instance.distance_matrix[a][b] + instance.distance_matrix[c][d];
     const double added   = instance.distance_matrix[a][c] + instance.distance_matrix[b][d];
+
     return added - removed;
+}
+
+// Pełna delta dla ATSP - liczy WSZYSTKIE krawędzie w odwracanym segmencie
+double SimulatedAnnealing::calculate2OptDeltaATSP(const std::vector<int>& tour, int i, int j,
+                                                   const TSPInstance& instance) {
+    const int n = static_cast<int>(tour.size());
+
+    // Oblicz koszt PRZED odwróceniem segmentu [i, j]
+    double old_cost = 0.0;
+
+    // Krawędź wchodząca do segmentu: (i-1) -> i
+    const int prev_i = (i - 1 + n) % n;
+    old_cost += instance.distance_matrix[tour[prev_i]][tour[i]];
+
+    // Wszystkie krawędzie WEWNĄTRZ segmentu: i -> i+1 -> ... -> j
+    for (int k = i; k < j; ++k) {
+        old_cost += instance.distance_matrix[tour[k]][tour[k + 1]];
+    }
+
+    // Krawędź wychodząca z segmentu: j -> (j+1)
+    const int next_j = (j + 1) % n;
+    old_cost += instance.distance_matrix[tour[j]][tour[next_j]];
+
+    // Oblicz koszt PO odwróceniu segmentu [i, j]
+    double new_cost = 0.0;
+
+    // Krawędź wchodząca: (i-1) -> j (bo j jest teraz pierwszy w odwróconym)
+    new_cost += instance.distance_matrix[tour[prev_i]][tour[j]];
+
+    // Wszystkie krawędzie WEWNĄTRZ są teraz ODWRÓCONE: j -> j-1 -> ... -> i
+    for (int k = j; k > i; --k) {
+        new_cost += instance.distance_matrix[tour[k]][tour[k - 1]];
+    }
+
+    // Krawędź wychodząca: i -> (j+1) (bo i jest teraz ostatni w odwróconym)
+    new_cost += instance.distance_matrix[tour[i]][tour[next_j]];
+
+    return new_cost - old_cost;
 }
 
 void SimulatedAnnealing::apply2Opt(std::vector<int>& tour, int i, int j) {
@@ -48,7 +95,8 @@ double SimulatedAnnealing::estimateInitialTemperature(
     const TSPInstance& instance,
     const std::vector<int>& initial_tour,
     std::mt19937& rng,
-    double acceptance_probability
+    double acceptance_probability,
+    bool is_symmetric
 ) {
     // Próbkujemy losowe ruchy i zbieramy delty dla gorszych ruchów
     const int sample_size = std::min(200, instance.size * instance.size / 4);
@@ -60,7 +108,14 @@ double SimulatedAnnealing::estimateInitialTemperature(
 
     for (int s = 0; s < sample_size; ++s) {
         Move move = getRandomMove(n, rng);
-        double delta = calculate2OptDelta(tour, move.i, move.j, instance);
+
+        // Oblicz deltę zależnie od typu problemu
+        double delta;
+        if (is_symmetric) {
+            delta = calculate2OptDeltaTSP(tour, move.i, move.j, instance);
+        } else {
+            delta = calculate2OptDeltaATSP(tour, move.i, move.j, instance);
+        }
 
         if (delta > 0) {
             positive_deltas.push_back(delta);
@@ -101,21 +156,30 @@ double SimulatedAnnealing::estimateInitialTemperature(
 }
 
 SimulatedAnnealing::Move SimulatedAnnealing::getRandomMove(int n, std::mt19937& rng) {
-    std::uniform_int_distribution<int> dist(0, n - 1);
-
-    int i = dist(rng);
-    int j = dist(rng);
-
-    // Upewnij się że i < j i są oddalone o co najmniej 2
-    if (i > j) std::swap(i, j);
-    if (j - i < 2) {
-        j = (j + 2) % n;
-        if (i > j) std::swap(i, j);
+    if (n < 4) {
+        // Za mało miast dla sensownego 2-opt
+        return Move(0, 0, 0.0);
     }
 
-    // Unikaj końcówki cyklu (0, n-1)
-    if (i == 0 && j == n - 1) {
-        j = n - 2;
+    std::uniform_int_distribution<int> dist(0, n - 1);
+
+    int i, j;
+    int attempts = 0;
+
+    do {
+        i = dist(rng);
+        j = dist(rng);
+
+        // Upewnij się że i < j i są oddalone o co najmniej 2
+        if (i > j) std::swap(i, j);
+
+        attempts++;
+    } while ((j - i < 2 || (i == 0 && j == n - 1)) && attempts < 100);
+
+    // Fallback jeśli nie udało się w 100 próbach
+    if (attempts >= 100 || j - i < 2) {
+        i = 1;
+        j = std::min(3, n - 1);
     }
 
     return Move(i, j, 0.0);
@@ -193,7 +257,10 @@ SimulatedAnnealingSolution SimulatedAnnealing::solve(
         iterations_per_temp = std::max(100, n * 2);
     }
 
-    // Rozwiązanie startowe
+    // Wykryj typ problemu (TSP vs ATSP)
+    bool is_symmetric = (instance.type == "TSP" || instance.type == "tsp");
+
+    // Rozwiązanie startowe (Nearest Neighbor)
     std::vector<int> current_tour = getInitialSolution(instance);
     double current_cost = calculateCost(current_tour, instance);
 
@@ -204,20 +271,23 @@ SimulatedAnnealingSolution SimulatedAnnealing::solve(
     // Wyznacz temperaturę początkową jeśli nie podano
     double temperature;
     if (initial_temp <= 0) {
-        temperature = estimateInitialTemperature(instance, current_tour, rng, 0.8);
+        temperature = estimateInitialTemperature(instance, current_tour, rng, 0.8, is_symmetric);
     } else {
         temperature = initial_temp;
     }
 
     result.initial_temperature = temperature;
 
+    // Statystyki
     int total_iterations = 0;
     int accepted_moves = 0;
     int rejected_moves = 0;
     int worse_accepted = 0;
     int temp_iterations = 0;
 
+    // Główna pętla Simulated Annealing
     while (temperature > min_temp) {
+        // Sprawdź timeout
         auto now = std::chrono::high_resolution_clock::now();
         auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(now - start_time).count();
 
@@ -230,9 +300,15 @@ SimulatedAnnealingSolution SimulatedAnnealing::solve(
         for (int i = 0; i < iterations_per_temp; ++i) {
             // Generuj losowy ruch 2-opt
             Move move = getRandomMove(n, rng);
-            move.delta = calculate2OptDelta(current_tour, move.i, move.j, instance);
 
-            // Decyzja o akceptacji
+            // Oblicz deltę (TSP vs ATSP)
+            if (is_symmetric) {
+                move.delta = calculate2OptDeltaTSP(current_tour, move.i, move.j, instance);
+            } else {
+                move.delta = calculate2OptDeltaATSP(current_tour, move.i, move.j, instance);
+            }
+
+            // Decyzja o akceptacji (Metropolis)
             if (acceptMove(move.delta, temperature, rng)) {
                 apply2Opt(current_tour, move.i, move.j);
                 current_cost += move.delta;
@@ -260,6 +336,7 @@ SimulatedAnnealingSolution SimulatedAnnealing::solve(
         temp_iterations++;
     }
 
+    // Wypełnij wyniki
     result.tour = best_tour;
     result.cost = best_cost;
     result.iterations = total_iterations;

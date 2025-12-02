@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 #include <optional>
+#include <fstream>
 
 namespace tsp {
 
@@ -28,6 +29,12 @@ namespace tsp {
         ATT
     };
 
+    // Struktura pomocnicza do przechowywania współrzędnych
+    struct Point {
+        double x;
+        double y;
+    };
+
     class TSPInstance {
     public:
         std::string name;
@@ -36,7 +43,10 @@ namespace tsp {
         int size;
         EdgeWeightType weight_type;
         EdgeWeightFormat weight_format;
+
         std::vector<std::vector<double>> distance_matrix;
+        std::vector<Point> coordinates; // Przechowywanie współrzędnych dla instancji geometrycznych
+
         std::optional<std::vector<int>> optimal_tour;
         std::optional<double> optimal_length;
 
@@ -62,6 +72,11 @@ namespace tsp {
         void readFullMatrix(std::ifstream& file);
         void readUpperRow(std::ifstream& file);
         void readLowerDiagRow(std::ifstream& file);
+
+        // Nowe metody do obsługi współrzędnych
+        void readNodeCoords(std::ifstream& file);
+        void computeEuc2DDistances();
+        int nint(double x); // Zaokrąglanie zgodnie ze specyfikacją TSPLIB
 
         static std::string trim(const std::string& str);
     };

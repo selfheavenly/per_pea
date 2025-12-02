@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <iostream>
 
 namespace tsp {
 
@@ -27,20 +28,61 @@ double TabuSearch::calculateCost(const std::vector<int>& tour, const TSPInstance
     return cost;
 }
 
-double TabuSearch::calculate2OptDelta(const std::vector<int>& tour, int i, int j, const TSPInstance& instance) {
+// Uproszczona delta dla TSP (symetrycznego) - liczy tylko brzegi
+double TabuSearch::calculate2OptDeltaTSP(const std::vector<int>& tour, int i, int j,
+                                         const TSPInstance& instance) {
     const int n = static_cast<int>(tour.size());
 
-    // Poprzednik i
-    const int a = tour[(i - 1 + n) % n];
+    const int prev_i = (i - 1 + n) % n;
+    const int next_j = (j + 1) % n;
+
+    const int a = tour[prev_i];
     const int b = tour[i];
     const int c = tour[j];
-    // Następnik j
-    const int d = tour[(j + 1) % n];
+    const int d = tour[next_j];
 
+    // Dla TSP - brzegi
     const double removed = instance.distance_matrix[a][b] + instance.distance_matrix[c][d];
     const double added   = instance.distance_matrix[a][c] + instance.distance_matrix[b][d];
 
     return added - removed;
+}
+
+// Pełna delta dla ATSP
+double TabuSearch::calculate2OptDeltaATSP(const std::vector<int>& tour, int i, int j,
+                                          const TSPInstance& instance) {
+    const int n = static_cast<int>(tour.size());
+
+    // Oblicz koszt PRZED odwróceniem segmentu [i, j]
+    double old_cost = 0.0;
+
+    // Krawędź wchodząca do segmentu: (i-1) -> i
+    const int prev_i = (i - 1 + n) % n;
+    old_cost += instance.distance_matrix[tour[prev_i]][tour[i]];
+
+    // Wszystkie krawędzie WEWNĄTRZ segmentu
+    for (int k = i; k < j; ++k) {
+        old_cost += instance.distance_matrix[tour[k]][tour[k + 1]];
+    }
+
+    // Krawędź wychodząca z segmentu: j -> (j+1)
+    const int next_j = (j + 1) % n;
+    old_cost += instance.distance_matrix[tour[j]][tour[next_j]];
+
+    // Oblicz koszt PO odwróceniu segmentu [i, j]
+    double new_cost = 0.0;
+
+    // Krawędź wchodząca: (i-1) -> j
+    new_cost += instance.distance_matrix[tour[prev_i]][tour[j]];
+
+    for (int k = j; k > i; --k) {
+        new_cost += instance.distance_matrix[tour[k]][tour[k - 1]];
+    }
+
+    // Krawędź wychodząca: i -> (j+1)
+    new_cost += instance.distance_matrix[tour[i]][tour[next_j]];
+
+    return new_cost - old_cost;
 }
 
 void TabuSearch::apply2Opt(std::vector<int>& tour, int i, int j) {
@@ -61,12 +103,14 @@ bool TabuSearch::isTabu(uint64_t move_hash, const std::vector<TabuEntry>& tabu_l
 }
 
 void TabuSearch::addToTabu(std::vector<TabuEntry>& tabu_list, uint64_t move_hash, int current_iter, int tenure) {
+    // Usuń wygasłe wpisy (cleanup)
     tabu_list.erase(
         std::remove_if(tabu_list.begin(), tabu_list.end(),
                       [current_iter](const TabuEntry& e) { return e.expires_at <= current_iter; }),
         tabu_list.end()
     );
 
+    // Dodaj nowy wpis
     tabu_list.push_back({move_hash, current_iter + tenure});
 }
 
@@ -79,9 +123,12 @@ TabuSearchSolution TabuSearch::solve(
     int tenure_variation
 ) {
     TabuSearchSolution result;
+    // Czas START
     auto start_time = std::chrono::high_resolution_clock::now();
 
     int n = instance.size;
+
+    // Automatyczne dostosowanie parametrów / WALIDACJA
     if (tabu_tenure <= 0) {
         tabu_tenure = std::max(5, n / 2);
     }
@@ -89,22 +136,32 @@ TabuSearchSolution TabuSearch::solve(
         max_iterations = std::min(10000, n * n * 10);
     }
 
+    // Wykryj typ problemu (TSP vs ATSP)
+    bool is_symmetric = (instance.type == "TSP" || instance.type == "tsp");
+
+    // Rozwiązanie początkowe (Nearest Neighbor)
     std::vector<int> current_tour = getInitialSolution(instance);
     double current_cost = calculateCost(current_tour, instance);
 
+    // Najlepsze znalezione rozwiązanie
     std::vector<int> best_tour = current_tour;
     double best_cost = current_cost;
 
+    // Lista tabu
     std::vector<TabuEntry> tabu_list;
     tabu_list.reserve(tabu_tenure * 2);
 
+    // Statystyki i liczniki
     int iteration = 0;
     int moves_evaluated = 0;
     int tabu_overrides = 0;
     int stagnation_counter = 0;
     const int stagnation_threshold = std::max(50, n);
 
+    // Główna pętla Tabu Search
     while (iteration < max_iterations) {
+
+        // Sprawdź timeout
         auto now = std::chrono::high_resolution_clock::now();
         auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(now - start_time).count();
         if (elapsed >= timeout_seconds) {
@@ -112,24 +169,37 @@ TabuSearchSolution TabuSearch::solve(
             break;
         }
 
+        // Znajdź najlepszy dopuszczalny ruch
         Move best_move(-1, -1, std::numeric_limits<double>::infinity());
         bool aspiration_applied = false;
 
+        // Przeszukaj wszystkich sąsiadów (2-opt moves)
         for (int i = 1; i < n - 1; ++i) {
             for (int j = i + 2; j < n; ++j) {
-
                 moves_evaluated++;
-                double delta = calculate2OptDelta(current_tour, i, j, instance);
+
+                // Oblicz deltę (TSP vs ATSP)
+                double delta;
+                if (is_symmetric) {
+                    delta = calculate2OptDeltaTSP(current_tour, i, j, instance);
+                } else {
+                    delta = calculate2OptDeltaATSP(current_tour, i, j, instance);
+                }
+
                 uint64_t move_hash = hashMove(i, j);
                 bool is_tabu_move = isTabu(move_hash, tabu_list, iteration);
 
+                // Wybór ruchu: nie-tabu LUB aspiracja
                 if (!is_tabu_move) {
+                    // Ruch nie jest tabu - rozważ go
                     if (delta < best_move.delta) {
                         best_move = Move(i, j, delta);
                     }
                 } else if (use_aspiration) {
+                    // Ruch jest tabu, ale sprawdź kryterium aspiracji
                     double new_cost = current_cost + delta;
                     if (new_cost < best_cost) {
+                        // Aspiracja: ruch prowadzi do nowego rekordu
                         if (delta < best_move.delta) {
                             best_move = Move(i, j, delta);
                             aspiration_applied = true;
@@ -139,13 +209,16 @@ TabuSearchSolution TabuSearch::solve(
             }
         }
 
+        // Jeśli nie ma żadnego dopuszczalnego ruchu - zakończ
         if (best_move.i == -1) {
             break;
         }
 
+        // Wykonaj najlepszy znaleziony ruch
         apply2Opt(current_tour, best_move.i, best_move.j);
         current_cost += best_move.delta;
 
+        // Dodaj ruch do listy tabu z losową wariacją tenure
         int actual_tenure = tabu_tenure;
         if (tenure_variation > 0) {
             int variation = (std::rand() % (2 * tenure_variation + 1)) - tenure_variation;
@@ -153,13 +226,13 @@ TabuSearchSolution TabuSearch::solve(
         }
 
         uint64_t move_hash = hashMove(best_move.i, best_move.j);
-
         addToTabu(tabu_list, move_hash, iteration, actual_tenure);
 
         if (aspiration_applied) {
             tabu_overrides++;
         }
 
+        // Aktualizacja najlepszego rozwiązania
         if (current_cost < best_cost - 1e-9) {
             best_cost = current_cost;
             best_tour = current_tour;
@@ -168,6 +241,7 @@ TabuSearchSolution TabuSearch::solve(
             stagnation_counter++;
         }
 
+        // Mechanizm dywersyfikacji: reset listy tabu po stagnacji
         if (stagnation_counter >= stagnation_threshold) {
             tabu_list.clear();
             stagnation_counter = 0;
@@ -176,6 +250,7 @@ TabuSearchSolution TabuSearch::solve(
         iteration++;
     }
 
+    // Wypełnij wyniki
     result.tour = best_tour;
     result.cost = best_cost;
     result.iterations = iteration;

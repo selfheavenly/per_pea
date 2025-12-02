@@ -8,6 +8,7 @@
 #include <sstream>
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 
 namespace tsp {
 
@@ -28,6 +29,11 @@ std::string TSPInstance::trim(const std::string& str) {
     return std::string(start, end + 1);
 }
 
+// Funkcja pomocnicza do zaokrąglania do najbliższej liczby całkowitej (standard TSPLIB)
+int TSPInstance::nint(double x) {
+    return (int)(x + 0.5);
+}
+
 bool TSPInstance::loadFromFile(const std::string& filename) {
     std::ifstream file(filename);
     if (!file.is_open()) {
@@ -38,6 +44,7 @@ bool TSPInstance::loadFromFile(const std::string& filename) {
     std::string line;
     bool reading_matrix = false;
     bool reading_tour = false;
+    bool reading_coords = false;
 
     while (std::getline(file, line)) {
         line = trim(line);
@@ -53,19 +60,36 @@ bool TSPInstance::loadFromFile(const std::string& filename) {
         if (line == "EDGE_WEIGHT_SECTION") {
             reading_matrix = true;
             reading_tour = false;
+            reading_coords = false;
             readDistanceMatrix(file);
+            continue;
+        }
+
+        if (line == "NODE_COORD_SECTION") {
+            reading_coords = true;
+            reading_matrix = false;
+            reading_tour = false;
+            readNodeCoords(file);
+
+            // Jeśli mamy współrzędne i typ to EUC_2D, od razu obliczamy macierz
+            if (weight_type == EdgeWeightType::EUC_2D) {
+                computeEuc2DDistances();
+            }
             continue;
         }
 
         if (line == "TOUR_SECTION") {
             reading_tour = true;
             reading_matrix = false;
+            reading_coords = false;
             std::vector<int> tour;
             while (std::getline(file, line)) {
                 line = trim(line);
                 if (line == "-1" || line == "EOF") break;
                 if (!line.empty()) {
-                    tour.push_back(std::stoi(line) - 1);  // Convert to 0-based
+                    try {
+                        tour.push_back(std::stoi(line) - 1);  // Convert to 0-based
+                    } catch (...) { break; }
                 }
             }
             if (!tour.empty()) {
@@ -75,7 +99,7 @@ bool TSPInstance::loadFromFile(const std::string& filename) {
         }
 
         // Parse header fields
-        if (!reading_matrix && !reading_tour) {
+        if (!reading_matrix && !reading_tour && !reading_coords) {
             parseHeader(line);
         }
     }
@@ -87,7 +111,13 @@ bool TSPInstance::loadFromFile(const std::string& filename) {
         optimal_length = calculateTourLength(optimal_tour.value());
     }
 
-    return !distance_matrix.empty();
+    // Walidacja czy cokolwiek wczytano
+    if (distance_matrix.empty()) {
+        std::cerr << "Error: Distance matrix is empty after loading " << filename << "\n";
+        return false;
+    }
+
+    return true;
 }
 
 void TSPInstance::parseHeader(const std::string& line) {
@@ -105,7 +135,11 @@ void TSPInstance::parseHeader(const std::string& line) {
         comment = value;
     } else if (key == "DIMENSION") {
         size = std::stoi(value);
-        distance_matrix.resize(size, std::vector<double>(size, 0));
+        // Jeśli to explicit, rezerwujemy miejsce od razu.
+        // Jeśli coords, zrobimy to po wczytaniu punktów.
+        if (weight_type == EdgeWeightType::EXPLICIT) {
+             distance_matrix.resize(size, std::vector<double>(size, 0));
+        }
     } else if (key == "EDGE_WEIGHT_TYPE") {
         if (value == "EXPLICIT") weight_type = EdgeWeightType::EXPLICIT;
         else if (value == "EUC_2D") weight_type = EdgeWeightType::EUC_2D;
@@ -120,7 +154,56 @@ void TSPInstance::parseHeader(const std::string& line) {
     }
 }
 
+void TSPInstance::readNodeCoords(std::ifstream& file) {
+    coordinates.resize(size);
+    std::string line;
+    int count = 0;
+
+    while (count < size && std::getline(file, line)) {
+        line = trim(line);
+        if (line.empty()) continue;
+        if (line == "EOF") break;
+
+        std::stringstream ss(line);
+        int id;
+        double x, y;
+
+        if (ss >> id >> x >> y) {
+            // TSPLIB indeksuje od 1, my od 0.
+            // Zazwyczaj id są posortowane 1..N, ale dla bezpieczeństwa używamy indeksu id-1
+            if (id - 1 >= 0 && id - 1 < size) {
+                coordinates[id - 1] = {x, y};
+                count++;
+            }
+        }
+    }
+}
+
+void TSPInstance::computeEuc2DDistances() {
+    distance_matrix.resize(size, std::vector<double>(size));
+
+    for (int i = 0; i < size; ++i) {
+        for (int j = 0; j < size; ++j) {
+            if (i == j) {
+                distance_matrix[i][j] = 0;
+            } else {
+                double xd = coordinates[i].x - coordinates[j].x;
+                double yd = coordinates[i].y - coordinates[j].y;
+                // Wg specyfikacji TSPLIB dla EUC_2D:
+                // distance = nint(sqrt( (x1-x2)^2 + (y1-y2)^2 ))
+                double dist = std::sqrt(xd * xd + yd * yd);
+                distance_matrix[i][j] = (double)nint(dist);
+            }
+        }
+    }
+}
+
 void TSPInstance::readDistanceMatrix(std::ifstream& file) {
+    // Upewniamy się że macierz ma rozmiar (w przypadku gdy explicit było po dimension)
+    if (distance_matrix.empty() || distance_matrix.size() != size) {
+        distance_matrix.resize(size, std::vector<double>(size, 0));
+    }
+
     switch (weight_format) {
         case EdgeWeightFormat::FULL_MATRIX:
             readFullMatrix(file);
@@ -132,7 +215,7 @@ void TSPInstance::readDistanceMatrix(std::ifstream& file) {
             readLowerDiagRow(file);
             break;
         default:
-            std::cerr << "Warning: Unsupported weight format, trying FULL_MATRIX\n";
+            // Fallback dla innych formatów, próbujemy czytać jako Full Matrix
             readFullMatrix(file);
     }
 }
@@ -140,11 +223,14 @@ void TSPInstance::readDistanceMatrix(std::ifstream& file) {
 void TSPInstance::readFullMatrix(std::ifstream& file) {
     std::string line;
     std::vector<double> all_values;
+    // Rezerwujemy pamięć, żeby uniknąć realokacji
+    all_values.reserve(size * size);
 
     while (std::getline(file, line)) {
         line = trim(line);
         if (line.empty()) continue;
         if (line == "EOF" || line == "-1" || line.find("SECTION") != std::string::npos) {
+            // Cofamy kursor, jeśli trafiliśmy na nagłówek innej sekcji
             auto pos = file.tellg();
             file.seekg(pos - static_cast<std::streamoff>(line.length()) -
                        static_cast<std::streamoff>(1));
@@ -232,6 +318,8 @@ void TSPInstance::readLowerDiagRow(std::ifstream& file) {
 
 double TSPInstance::calculateTourLength(const std::vector<int>& tour) const {
     double length = 0;
+    if (tour.empty()) return 0.0;
+
     for (size_t i = 0; i < tour.size() - 1; i++) {
         length += distance_matrix[tour[i]][tour[i + 1]];
     }

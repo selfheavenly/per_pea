@@ -23,6 +23,17 @@ namespace tsp {
 
     class TabuSearch {
     public:
+        /**
+         * Rozwiązuje TSP/ATSP używając Tabu Search z 2-opt neighborhood
+         *
+         * @param instance Instancja TSP (symetryczna lub asymetryczna)
+         * @param timeout_seconds Maksymalny czas wykonania w sekundach
+         * @param tabu_tenure Długość zakazu (tenure), -1 = auto (n/2)
+         * @param max_iterations Maksymalna liczba iteracji, -1 = auto (n²*10)
+         * @param use_aspiration Czy używać kryterium aspiracji
+         * @param tenure_variation Losowa wariacja tenure (0 = stała)
+         * @return Struktura z najlepszym znalezionym rozwiązaniem
+         */
         static TabuSearchSolution solve(
             const TSPInstance& instance,
             int timeout_seconds = 900,
@@ -42,13 +53,19 @@ namespace tsp {
         };
 
         struct TabuEntry {
-            uint64_t hash;
-            int expires_at;
+            uint64_t hash;      // Hash ruchu (i, j)
+            int expires_at;     // Iteracja gdy zakaz wygasa
         };
 
         static std::vector<int> getInitialSolution(const TSPInstance& instance);
         static double calculateCost(const std::vector<int>& tour, const TSPInstance& instance);
-        static double calculate2OptDelta(const std::vector<int>& tour, int i, int j, const TSPInstance& instance);
+
+        // Obliczanie delty dla 2-opt (różne dla TSP i ATSP)
+        static double calculate2OptDeltaTSP(const std::vector<int>& tour, int i, int j,
+                                           const TSPInstance& instance);
+        static double calculate2OptDeltaATSP(const std::vector<int>& tour, int i, int j,
+                                            const TSPInstance& instance);
+
         static void apply2Opt(std::vector<int>& tour, int i, int j);
         static uint64_t hashMove(int i, int j);
         static bool isTabu(uint64_t move_hash, const std::vector<TabuEntry>& tabu_list, int current_iter);

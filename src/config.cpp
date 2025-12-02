@@ -337,6 +337,50 @@ Config Config::load(const std::string& path) {
             }
         }
 
+        if (tnode["alpha"] && tnode["alpha"].IsDefined()) {
+            try {
+                test.alpha = tnode["alpha"].as<double>();
+                if (*test.alpha < 0) {
+                    throw_yaml_error("'alpha' must be non-negative",
+                                     tnode["alpha"].Mark());
+                }
+            } catch (const YAML::Exception& e) {
+                throw_yaml_error("Invalid 'alpha' value", e.mark);
+            }
+        }
+
+        if (tnode["beta"] && tnode["beta"].IsDefined()) {
+            try {
+                test.beta = tnode["beta"].as<double>();
+                if (*test.beta < 0) {
+                    throw_yaml_error("'beta' must be non-negative",
+                                     tnode["beta"].Mark());
+                }
+            } catch (const YAML::Exception& e) {
+                throw_yaml_error("Invalid 'beta' value", e.mark);
+            }
+        }
+
+        if (tnode["rho"] && tnode["rho"].IsDefined()) {
+            try {
+                test.rho = tnode["rho"].as<double>();
+                if (*test.rho < 0 || *test.rho > 1) {
+                    throw_yaml_error("'rho' must be between 0 and 1",
+                                     tnode["rho"].Mark());
+                }
+            } catch (const YAML::Exception& e) {
+                throw_yaml_error("Invalid 'rho' value", e.mark);
+            }
+        }
+
+        if (tnode["num_ants"] && tnode["num_ants"].IsDefined()) {
+            try {
+                test.num_ants = tnode["num_ants"].as<int>();
+            } catch (const YAML::Exception& e) {
+                throw_yaml_error("Invalid 'num_ants' value", e.mark);
+            }
+        }
+
         cfg.tests.push_back(test);
     }
 
@@ -408,14 +452,23 @@ void Config::print() const {
         if (t.initial_temperature) {
             std::cout << "      Initial Temp:   " << *t.initial_temperature << "\n";
         }
-        if (t.alpha) {
-            std::cout << "      Alpha:          " << *t.alpha << "\n";
-        }
         if (t.min_temperature) {
             std::cout << "      Min Temp:       " << *t.min_temperature << "\n";
         }
         if (t.iterations_per_temp) {
             std::cout << "      Iter/Temp:      " << *t.iterations_per_temp << "\n";
+        }
+        if (t.alpha) {
+            std::cout << "      Alpha (α):      " << *t.alpha << "\n";
+        }
+        if (t.beta) {
+            std::cout << "      Beta (β):       " << *t.beta << "\n";
+        }
+        if (t.rho) {
+            std::cout << "      Rho (ρ):        " << *t.rho << "\n";
+        }
+        if (t.num_ants) {
+            std::cout << "      Num Ants (m):   " << *t.num_ants << "\n";
         }
     }
 

@@ -33,6 +33,19 @@ struct SimulatedAnnealingSolution {
 
 class SimulatedAnnealing {
 public:
+    /**
+     * Rozwiązuje TSP/ATSP używając Simulated Annealing z 2-opt neighborhood
+     *
+     * @param instance Instancja TSP (symetryczna lub asymetryczna)
+     * @param timeout_seconds Maksymalny czas wykonania w sekundach
+     * @param scheme Schemat schładzania (geometric/linear/logarithmic/exponential)
+     * @param initial_temp Temperatura początkowa, -1 = auto estimation
+     * @param alpha Parametr schładzania (dla geometric: 0.95-0.999)
+     * @param min_temp Temperatura minimalna (warunek stopu)
+     * @param iterations_per_temp Iteracji na temperaturę, -1 = auto (n*2)
+     * @param random_seed Seed dla generatora liczb losowych
+     * @return Struktura z najlepszym znalezionym rozwiązaniem
+     */
     static SimulatedAnnealingSolution solve(
         const TSPInstance& instance,
         int timeout_seconds = 900,
@@ -43,6 +56,8 @@ public:
         int iterations_per_temp = -1,
         int random_seed = 42
     );
+
+    static std::string getCoolingSchemeString(CoolingScheme scheme);
 
 private:
     struct Move {
@@ -55,17 +70,27 @@ private:
 
     static std::vector<int> getInitialSolution(const TSPInstance& instance);
     static double calculateCost(const std::vector<int>& tour, const TSPInstance& instance);
-    static double calculate2OptDelta(const std::vector<int>& tour, int i, int j, const TSPInstance& instance);
+
+    // Obliczanie delty dla 2-opt (różne dla TSP i ATSP)
+    static double calculate2OptDeltaTSP(const std::vector<int>& tour, int i, int j,
+                                       const TSPInstance& instance);
+    static double calculate2OptDeltaATSP(const std::vector<int>& tour, int i, int j,
+                                        const TSPInstance& instance);
+
     static void apply2Opt(std::vector<int>& tour, int i, int j);
 
-    // T0 = -avg_delta / ln(P_accept_initial)
-    // gdzie avg_delta to średnia różnica kosztów dla gorszych ruchów
-    // P_accept_initial to prawdopodobieństwo akceptacji gorszego ruchu na start (np. 0.8)
+    /**
+     * Estymacja temperatury początkowej
+     * T0 = -avg_delta / ln(P_accept_initial)
+     * gdzie avg_delta to średnia różnica kosztów dla gorszych ruchów
+     * P_accept_initial to prawdopodobieństwo akceptacji gorszego ruchu na start (np. 0.8)
+     */
     static double estimateInitialTemperature(
         const TSPInstance& instance,
         const std::vector<int>& initial_tour,
         std::mt19937& rng,
-        double acceptance_probability = 0.8
+        double acceptance_probability = 0.8,
+        bool is_symmetric = true
     );
 
     static Move getRandomMove(int n, std::mt19937& rng);
@@ -77,12 +102,8 @@ private:
         CoolingScheme scheme,
         double alpha
     );
-
-public:
-    static std::string getCoolingSchemeString(CoolingScheme scheme);
 };
 
 } // namespace tsp
-
 
 #endif //PEA_TSP_3_SIMULATED_ANNEALING_H

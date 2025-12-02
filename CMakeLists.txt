@@ -37,6 +37,8 @@ set(ALGORITHM_SOURCES
         src/algorithms/monte_carlo_solver.cpp
         src/algorithms/tabu_search_solver.cpp
         src/algorithms/simulated_annealing_solver.cpp
+        src/algorithms/aco_solver.cpp
+        src/algorithms/aco_solver.h
 )
 
 set(ALGORITHM_HEADERS
