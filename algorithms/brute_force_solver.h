@@ -5,7 +5,7 @@
 #ifndef PEA_TSP_2_BRUTE_FORCE_SOLVER_H
 #define PEA_TSP_2_BRUTE_FORCE_SOLVER_H
 
-#include "../tsp_instance.h"
+#include "../core/tsp_instance.h"
 #include <vector>
 #include <limits>
 #include <algorithm>

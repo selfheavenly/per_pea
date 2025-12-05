@@ -5,8 +5,7 @@
 #ifndef PEA_TSP_3_ACO_SOLVER_H
 #define PEA_TSP_3_ACO_SOLVER_H
 
-
-#include "../tsp_instance.h"
+#include "../core/tsp_instance.h"
 #include <vector>
 #include <random>
 #include <limits>
@@ -14,51 +13,27 @@
 
 namespace tsp {
 
-    /**
-     * Pheromone update strategies for ACO
-     */
     enum class PheromoneUpdateScheme {
-        CAS,  // Cycle Ant System (best ant only)
-        DAS,  // Density Ant System (all ants, constant deposit)
-        QAS   // Quantity Ant System (all ants, inversely proportional to tour length)
+        CAS,  // Cycle Ant System: Aktualizacja Offline, dTau = Q / L_total
+        DAS,  // Density Ant System: Aktualizacja Online, dTau = Q
+        QAS   // Quantity Ant System: Aktualizacja Online, dTau = Q / d_ij
     };
 
-    /**
-     * ACO Solution structure - matches project pattern
-     */
     struct ACOSolution {
         std::vector<int> tour;
         double cost = std::numeric_limits<double>::infinity();
         bool timeout = false;
 
-        // Statistics for result tracking
         int iterations = 0;
         int best_iteration = 0;
         int stagnation_count = 0;
         double avg_tour_length = 0.0;
 
-        // Scheme identifier
         std::string scheme_name;
     };
 
-    /**
-     * Ant Colony Optimization Solver
-     * Implements CAS, DAS, and QAS pheromone update schemes
-     */
     class ACOSolver {
     public:
-        /**
-         * Solve TSP using ACO
-         * @param instance TSP instance to solve
-         * @param timeout_seconds Maximum execution time
-         * @param alpha Pheromone importance (α parameter)
-         * @param beta Heuristic importance (β parameter)
-         * @param rho Evaporation rate (ρ parameter)
-         * @param num_ants Number of ants (m parameter, -1 means m=n)
-         * @param scheme Pheromone update scheme (CAS/DAS/QAS)
-         * @param seed Random seed for reproducibility
-         * @return ACO solution with tour and statistics
-         */
         static ACOSolution solve(
             const TSPInstance& instance,
             int timeout_seconds,
@@ -67,21 +42,14 @@ namespace tsp {
             double rho,
             int num_ants,
             PheromoneUpdateScheme scheme,
-            int seed
+            int seed,
+            double Q_param = 100.0
         );
 
-        /**
-         * Get string name of pheromone scheme
-         */
         static std::string getSchemeName(PheromoneUpdateScheme scheme);
-
-        /**
-         * Parse scheme name from string (for config parsing)
-         */
         static PheromoneUpdateScheme parseScheme(const std::string& name);
 
     private:
-        // Internal ant structure
         struct Ant {
             std::vector<int> tour;
             std::vector<bool> visited;
@@ -90,11 +58,9 @@ namespace tsp {
 
             void reset(int n, int start_city);
             void visit(int city, double distance);
-            bool hasVisited(int city) const;
             std::vector<int> getUnvisitedCities() const;
         };
 
-        // Core ACO methods
         static void initializePheromones(
             std::vector<std::vector<double>>& pheromones,
             int n,
@@ -105,19 +71,22 @@ namespace tsp {
             const TSPInstance& instance
         );
 
+        // Usunąłem calculateNearestNeighborCost - używamy zewnętrznego solvera
+
         static void constructSolution(
             Ant& ant,
             const TSPInstance& instance,
-            const std::vector<std::vector<double>>& pheromones,
+            std::vector<std::vector<double>>& pheromones,
             const std::vector<std::vector<double>>& heuristic,
             double alpha,
             double beta,
+            PheromoneUpdateScheme scheme,
+            double Q,
             std::mt19937& rng
         );
 
         static int selectNextCity(
             const Ant& ant,
-            const TSPInstance& instance,
             const std::vector<std::vector<double>>& pheromones,
             const std::vector<std::vector<double>>& heuristic,
             double alpha,
@@ -125,22 +94,33 @@ namespace tsp {
             std::mt19937& rng
         );
 
-        static void updatePheromones(
+        static void updatePheromonesGlobal(
+            bool is_symmetric,
             std::vector<std::vector<double>>& pheromones,
             const std::vector<Ant>& ants,
-            const Ant& best_ant,
             double rho,
-            PheromoneUpdateScheme scheme
+            PheromoneUpdateScheme scheme,
+            double Q
         );
 
         static void evaporatePheromones(
             std::vector<std::vector<double>>& pheromones,
-            double rho
+            double rho,
+            double min_pheromone = 1e-10
         );
 
-        static void depositPheromones(
+        static void depositPheromonesCAS(
+            bool is_symmetric,
             std::vector<std::vector<double>>& pheromones,
-            const Ant& ant,
+            const std::vector<Ant>& ants,
+            double Q
+        );
+
+        static void updatePheromoneOnEdge(
+            bool is_symmetric,
+            std::vector<std::vector<double>>& pheromones,
+            int u,
+            int v,
             double amount
         );
     };

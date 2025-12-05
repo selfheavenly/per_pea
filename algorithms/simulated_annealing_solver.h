@@ -5,7 +5,7 @@
 #ifndef PEA_TSP_3_SIMULATED_ANNEALING_H
 #define PEA_TSP_3_SIMULATED_ANNEALING_H
 
-#include "tsp_instance.h"
+#include "../core/tsp_instance.h"
 #include <vector>
 #include <string>
 #include <random>

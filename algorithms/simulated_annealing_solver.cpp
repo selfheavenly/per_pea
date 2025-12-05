@@ -14,7 +14,7 @@
 namespace tsp {
 
 std::vector<int> SimulatedAnnealing::getInitialSolution(const TSPInstance& instance) {
-    auto nn_sol = NearestNeighborSolver::solveDefault(instance);
+    auto nn_sol = NearestNeighborSolver::solveMultiStart(instance);
     return nn_sol.tour;
 }
 

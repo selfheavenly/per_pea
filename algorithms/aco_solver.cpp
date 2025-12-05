@@ -3,11 +3,13 @@
 //
 
 #include "aco_solver.h"
+#include "nearest_neighbor_solver.h" // Używamy Twojego istniejącego solvera!
 #include <algorithm>
 #include <numeric>
 #include <chrono>
 #include <cmath>
 #include <iostream>
+#include <ranges> // C++20/23 ranges
 
 namespace tsp {
 
@@ -30,12 +32,9 @@ void ACOSolver::Ant::visit(int city, double distance) {
     current_city = city;
 }
 
-bool ACOSolver::Ant::hasVisited(int city) const {
-    return visited[city];
-}
-
 std::vector<int> ACOSolver::Ant::getUnvisitedCities() const {
     std::vector<int> unvisited;
+    unvisited.reserve(visited.size() - tour.size());
     for (size_t i = 0; i < visited.size(); ++i) {
         if (!visited[i]) {
             unvisited.push_back(static_cast<int>(i));
@@ -48,18 +47,21 @@ std::vector<int> ACOSolver::Ant::getUnvisitedCities() const {
 
 std::string ACOSolver::getSchemeName(PheromoneUpdateScheme scheme) {
     switch (scheme) {
-        case PheromoneUpdateScheme::CAS: return "CAS";
-        case PheromoneUpdateScheme::DAS: return "DAS";
-        case PheromoneUpdateScheme::QAS: return "QAS";
+        case PheromoneUpdateScheme::CAS: return "CAS (Cycle - Offline)";
+        case PheromoneUpdateScheme::DAS: return "DAS (Density - Online)";
+        case PheromoneUpdateScheme::QAS: return "QAS (Quantity - Online)";
         default: return "UNKNOWN";
     }
 }
 
 PheromoneUpdateScheme ACOSolver::parseScheme(const std::string& name) {
-    if (name == "cas" || name == "CAS") return PheromoneUpdateScheme::CAS;
-    if (name == "das" || name == "DAS") return PheromoneUpdateScheme::DAS;
-    if (name == "qas" || name == "QAS") return PheromoneUpdateScheme::QAS;
-    return PheromoneUpdateScheme::CAS;  // Default
+    std::string n = name;
+    std::ranges::transform(n, n.begin(), ::tolower);
+
+    if (n == "cas") return PheromoneUpdateScheme::CAS;
+    if (n == "das") return PheromoneUpdateScheme::DAS;
+    if (n == "qas") return PheromoneUpdateScheme::QAS;
+    return PheromoneUpdateScheme::CAS;
 }
 
 // ==================== ACO Core Methods ====================
@@ -81,6 +83,7 @@ std::vector<std::vector<double>> ACOSolver::computeHeuristic(
     for (int i = 0; i < n; ++i) {
         for (int j = 0; j < n; ++j) {
             if (i != j && instance.distance_matrix[i][j] > 0) {
+                // Eta (Visibility) = 1 / c_ij (zgodnie ze slajdem)
                 heuristic[i][j] = 1.0 / instance.distance_matrix[i][j];
             }
         }
@@ -91,7 +94,6 @@ std::vector<std::vector<double>> ACOSolver::computeHeuristic(
 
 int ACOSolver::selectNextCity(
     const Ant& ant,
-    const TSPInstance& instance,
     const std::vector<std::vector<double>>& pheromones,
     const std::vector<std::vector<double>>& heuristic,
     double alpha,
@@ -101,141 +103,154 @@ int ACOSolver::selectNextCity(
     int current = ant.current_city;
     auto unvisited = ant.getUnvisitedCities();
 
-    if (unvisited.empty()) {
-        return -1;
-    }
+    if (unvisited.empty()) return -1;
 
-    // Calculate probabilities using α and β
     std::vector<double> probabilities;
     probabilities.reserve(unvisited.size());
     double sum = 0.0;
 
     for (int city : unvisited) {
-        double pheromone = std::pow(pheromones[current][city], alpha);
-        double heur = std::pow(heuristic[current][city], beta);
-        double prob = pheromone * heur;
+        double tau = pheromones[current][city];
+        double eta = heuristic[current][city];
+
+        double p_tau = std::pow(tau, alpha);
+        double p_eta = std::pow(eta, beta);
+
+        double prob = p_tau * p_eta;
         probabilities.push_back(prob);
         sum += prob;
     }
 
-    // Normalize probabilities
-    if (sum > 0) {
-        for (double& p : probabilities) {
-            p /= sum;
-        }
+    if (sum > 0.0) {
+        for (double& p : probabilities) p /= sum;
     } else {
-        // Fallback to uniform distribution
         double uniform = 1.0 / unvisited.size();
         std::fill(probabilities.begin(), probabilities.end(), uniform);
     }
 
-    // Roulette wheel selection
     std::uniform_real_distribution<double> dist(0.0, 1.0);
     double r = dist(rng);
     double cumulative = 0.0;
 
     for (size_t i = 0; i < unvisited.size(); ++i) {
         cumulative += probabilities[i];
-        if (r <= cumulative) {
-            return unvisited[i];
-        }
+        if (r <= cumulative) return unvisited[i];
     }
 
     return unvisited.back();
 }
 
+void ACOSolver::updatePheromoneOnEdge(
+    bool is_symmetric,
+    std::vector<std::vector<double>>& pheromones,
+    int u,
+    int v,
+    double amount
+) {
+    pheromones[u][v] += amount;
+    if (is_symmetric) {
+        pheromones[v][u] += amount;
+    }
+}
+
 void ACOSolver::constructSolution(
     Ant& ant,
     const TSPInstance& instance,
-    const std::vector<std::vector<double>>& pheromones,
+    std::vector<std::vector<double>>& pheromones,
     const std::vector<std::vector<double>>& heuristic,
     double alpha,
     double beta,
+    PheromoneUpdateScheme scheme,
+    double Q,
     std::mt19937& rng
 ) {
     int n = instance.size;
+    bool is_symmetric = (instance.type == "TSP");
 
-    // Visit all cities
     for (int step = 1; step < n; ++step) {
-        int next_city = selectNextCity(ant, instance, pheromones, heuristic, alpha, beta, rng);
-
-        if (next_city == -1) {
-            break;
-        }
+        int next_city = selectNextCity(ant, pheromones, heuristic, alpha, beta, rng);
+        if (next_city == -1) break;
 
         double distance = instance.distance_matrix[ant.current_city][next_city];
-        ant.visit(next_city, distance);
+        int from = ant.current_city;
+        int to = next_city;
+
+        ant.visit(to, distance);
+
+        // Online Update (DAS/QAS)
+        if (scheme == PheromoneUpdateScheme::DAS) {
+            updatePheromoneOnEdge(is_symmetric, pheromones, from, to, Q);
+        }
+        else if (scheme == PheromoneUpdateScheme::QAS) {
+            double deposit = (distance > 1e-9) ? (Q / distance) : Q;
+            updatePheromoneOnEdge(is_symmetric, pheromones, from, to, deposit);
+        }
     }
 
-    // Return to start city
     if (ant.tour.size() == static_cast<size_t>(n)) {
-        ant.tour_length += instance.distance_matrix[ant.current_city][ant.tour[0]];
+        int start = ant.tour[0];
+        int end = ant.tour.back();
+        double return_dist = instance.distance_matrix[end][start];
+        ant.tour_length += return_dist;
+
+        if (scheme == PheromoneUpdateScheme::DAS) {
+            updatePheromoneOnEdge(is_symmetric, pheromones, end, start, Q);
+        }
+        else if (scheme == PheromoneUpdateScheme::QAS) {
+             double deposit = (return_dist > 1e-9) ? (Q / return_dist) : Q;
+             updatePheromoneOnEdge(is_symmetric, pheromones, end, start, deposit);
+        }
     }
 }
 
 void ACOSolver::evaporatePheromones(
     std::vector<std::vector<double>>& pheromones,
-    double rho
+    double rho,
+    double min_pheromone
 ) {
     for (auto& row : pheromones) {
-        for (double& pheromone : row) {
-            pheromone *= (1.0 - rho);
+        for (double& p : row) {
+            p *= (1.0 - rho);
+            if (p < min_pheromone) p = min_pheromone;
         }
     }
 }
 
-void ACOSolver::depositPheromones(
+void ACOSolver::depositPheromonesCAS(
+    bool is_symmetric,
     std::vector<std::vector<double>>& pheromones,
-    const Ant& ant,
-    double amount
+    const std::vector<Ant>& ants,
+    double Q
 ) {
-    for (size_t i = 0; i < ant.tour.size(); ++i) {
-        int from = ant.tour[i];
-        int to = ant.tour[(i + 1) % ant.tour.size()];
-        pheromones[from][to] += amount;
-        pheromones[to][from] += amount;  // Symmetric
+    for (const auto& ant : ants) {
+        if (ant.tour.size() != pheromones.size()) continue;
+
+        double contribution = Q / ant.tour_length;
+
+        for (size_t i = 0; i < ant.tour.size(); ++i) {
+            int u = ant.tour[i];
+            int v = ant.tour[(i + 1) % ant.tour.size()];
+
+            pheromones[u][v] += contribution;
+            if (is_symmetric) {
+                pheromones[v][u] += contribution;
+            }
+        }
     }
 }
 
-void ACOSolver::updatePheromones(
+void ACOSolver::updatePheromonesGlobal(
+    bool is_symmetric,
     std::vector<std::vector<double>>& pheromones,
     const std::vector<Ant>& ants,
-    const Ant& best_ant,
     double rho,
-    PheromoneUpdateScheme scheme
+    PheromoneUpdateScheme scheme,
+    double Q
 ) {
-    // Evaporate
     evaporatePheromones(pheromones, rho);
 
-    // Deposit based on scheme
-    switch (scheme) {
-        case PheromoneUpdateScheme::CAS:
-            // Only best ant deposits
-            if (best_ant.tour_length < std::numeric_limits<double>::infinity()) {
-                double amount = 1.0 / best_ant.tour_length;
-                depositPheromones(pheromones, best_ant, amount);
-            }
-            break;
-
-        case PheromoneUpdateScheme::DAS:
-            // All ants deposit constant
-            for (const auto& ant : ants) {
-                if (ant.tour.size() == pheromones.size()) {
-                    depositPheromones(pheromones, ant, 1.0);
-                }
-            }
-            break;
-
-        case PheromoneUpdateScheme::QAS:
-            // All ants deposit Q/L_k
-            for (const auto& ant : ants) {
-                if (ant.tour.size() == pheromones.size() &&
-                    ant.tour_length < std::numeric_limits<double>::infinity()) {
-                    double amount = 1.0 / ant.tour_length;
-                    depositPheromones(pheromones, ant, amount);
-                }
-            }
-            break;
+    if (scheme == PheromoneUpdateScheme::CAS) {
+        depositPheromonesCAS(is_symmetric, pheromones, ants, Q);
     }
 }
 
@@ -249,53 +264,54 @@ ACOSolution ACOSolver::solve(
     double rho,
     int num_ants,
     PheromoneUpdateScheme scheme,
-    int seed
+    int seed,
+    double Q_param
 ) {
     ACOSolution solution;
     solution.scheme_name = getSchemeName(scheme);
 
+    bool is_symmetric = (instance.type == "TSP");
+
     int n = instance.size;
+    if (num_ants <= 0) num_ants = n;
 
-    // Set number of ants (default: m = n)
-    if (num_ants <= 0) {
-        num_ants = n;
-    }
-
-    // Initialize random number generator
     std::mt19937 rng(seed);
     std::uniform_int_distribution<int> start_city_dist(0, n - 1);
 
-    // Initialize pheromones
-    double initial_pheromone = 1.0 / n;
+    // === INICJALIZACJA TAU_0 (Z wykorzystaniem MultiStart NN) ===
+    // Wzór: tau_0 = m / C_nn
+
+    // Używamy wersji MultiStart, aby znaleźć najlepsze możliwe przybliżenie C_nn
+    // To da nam lepszy punkt startowy dla feromonów (tau_0)
+    double c_nn = NearestNeighborSolver::solveMultiStart(instance).cost;
+
+    // Zabezpieczenie (gdyby c_nn wyszło 0 lub inf)
+    double initial_pheromone = (c_nn > 1e-9 && c_nn < std::numeric_limits<double>::infinity())
+                             ? (static_cast<double>(num_ants) / c_nn)
+                             : (1.0 / n);
+
     std::vector<std::vector<double>> pheromones;
     initializePheromones(pheromones, n, initial_pheromone);
 
-    // Compute heuristic (visibility η_ij = 1/d_ij)
     auto heuristic = computeHeuristic(instance);
 
-    // Best solution tracking
     Ant global_best_ant;
     global_best_ant.tour_length = std::numeric_limits<double>::infinity();
 
-    // Timing
     auto start_time = std::chrono::high_resolution_clock::now();
     auto timeout_duration = std::chrono::seconds(timeout_seconds);
 
-    // Statistics
     int iterations_without_improvement = 0;
-    const int MAX_STAGNATION = 100;
+    const int MAX_STAGNATION = n * 2 + 640; // Dla większych instancji 2 * n, dla mniejszych relatywnie więcej
 
     int iteration = 0;
     while (true) {
-        // Check timeout
         auto current_time = std::chrono::high_resolution_clock::now();
-        if (std::chrono::duration_cast<std::chrono::seconds>(
-                current_time - start_time) >= timeout_duration) {
+        if (std::chrono::duration_cast<std::chrono::seconds>(current_time - start_time) >= timeout_duration) {
             solution.timeout = true;
             break;
         }
 
-        // Construct solutions with m ants
         std::vector<Ant> ants(num_ants);
         Ant iteration_best_ant;
         iteration_best_ant.tour_length = std::numeric_limits<double>::infinity();
@@ -307,7 +323,7 @@ ACOSolution ACOSolver::solve(
             int start_city = start_city_dist(rng);
             ants[k].reset(n, start_city);
 
-            constructSolution(ants[k], instance, pheromones, heuristic, alpha, beta, rng);
+            constructSolution(ants[k], instance, pheromones, heuristic, alpha, beta, scheme, Q_param, rng);
 
             if (ants[k].tour.size() == static_cast<size_t>(n)) {
                 iteration_total_length += ants[k].tour_length;
@@ -319,7 +335,6 @@ ACOSolution ACOSolver::solve(
             }
         }
 
-        // Update global best
         if (iteration_best_ant.tour_length < global_best_ant.tour_length) {
             global_best_ant = iteration_best_ant;
             solution.best_iteration = iteration;
@@ -328,25 +343,21 @@ ACOSolution ACOSolver::solve(
             iterations_without_improvement++;
         }
 
-        // Calculate average tour length
         if (valid_tours > 0) {
             solution.avg_tour_length = iteration_total_length / valid_tours;
         }
 
-        // Update pheromones
-        updatePheromones(pheromones, ants, global_best_ant, rho, scheme);
+        updatePheromonesGlobal(is_symmetric, pheromones, ants, rho, scheme, Q_param);
 
         iteration++;
         solution.iterations = iteration;
 
-        // Stagnation check
         if (iterations_without_improvement >= MAX_STAGNATION) {
             solution.stagnation_count = iterations_without_improvement;
             break;
         }
     }
 
-    // Set final solution
     solution.tour = global_best_ant.tour;
     solution.cost = global_best_ant.tour_length;
 

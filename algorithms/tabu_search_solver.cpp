@@ -13,7 +13,7 @@
 namespace tsp {
 
 std::vector<int> TabuSearch::getInitialSolution(const TSPInstance& instance) {
-    auto nn_sol = NearestNeighborSolver::solveDefault(instance);
+    auto nn_sol = NearestNeighborSolver::solveMultiStart(instance);
     return nn_sol.tour;
 }
 
@@ -102,7 +102,7 @@ bool TabuSearch::isTabu(uint64_t move_hash, const std::vector<TabuEntry>& tabu_l
     return false;
 }
 
-void TabuSearch::addToTabu(std::vector<TabuEntry>& tabu_list, uint64_t move_hash, int current_iter, int tenure) {
+void TabuSearch::addToTabu(std::vector<TabuEntry>& tabu_list, uint64_t move_hash, int current_iter, int tenure, int calculated_max_size) {
     // Usuń wygasłe wpisy (cleanup)
     tabu_list.erase(
         std::remove_if(tabu_list.begin(), tabu_list.end(),
@@ -112,6 +112,11 @@ void TabuSearch::addToTabu(std::vector<TabuEntry>& tabu_list, uint64_t move_hash
 
     // Dodaj nowy wpis
     tabu_list.push_back({move_hash, current_iter + tenure});
+
+    // Egzekwowanie rozmiaru listy (FIFO)
+    while (tabu_list.size() > static_cast<size_t>(calculated_max_size)) {
+        tabu_list.erase(tabu_list.begin());
+    }
 }
 
 TabuSearchSolution TabuSearch::solve(
@@ -120,7 +125,9 @@ TabuSearchSolution TabuSearch::solve(
     int tabu_tenure,
     int max_iterations,
     bool use_aspiration,
-    int tenure_variation
+    int tenure_variation,
+    double max_tabu_size, // Odbieramy jako double (mnożnik)
+    int stagnation_threshold
 ) {
     TabuSearchSolution result;
     // Czas START
@@ -128,12 +135,36 @@ TabuSearchSolution TabuSearch::solve(
 
     int n = instance.size;
 
-    // Automatyczne dostosowanie parametrów / WALIDACJA
+    // --- AUTOMATYZACJA PARAMETRÓW ---
+
+    // 1. Kadencja (Tenure)
     if (tabu_tenure <= 0) {
-        tabu_tenure = std::max(5, n / 2);
+        // ZMIANA: Domyślnie sqrt(n), ale minimum 7
+        tabu_tenure = std::max(7, static_cast<int>(std::sqrt(n)));
     }
+
+    // 2. Limit Iteracji
     if (max_iterations <= 0) {
         max_iterations = std::min(10000, n * n * 10);
+    }
+
+    // 3. Stagnacja (Dywersyfikacja)
+    if (stagnation_threshold <= 0) {
+        stagnation_threshold = std::max(50, n); // Domyślna "cierpliwość"
+    }
+
+    // 4. Rozmiar Listy Tabu (NOWA LOGIKA LINIOWA)
+    int calculated_max_size_limit;
+    if (max_tabu_size < 0) {
+        // Brak limitu (unlimited)
+        calculated_max_size_limit = std::numeric_limits<int>::max();
+    } else {
+        // Liniowa zależność: mnożnik * N
+        calculated_max_size_limit = static_cast<int>(max_tabu_size * n);
+        // Zabezpieczenie: rozmiar min. 1, chyba że użytkownik podał 0
+        if (calculated_max_size_limit < 1 && max_tabu_size > 1e-9) {
+            calculated_max_size_limit = 1;
+        }
     }
 
     // Wykryj typ problemu (TSP vs ATSP)
@@ -156,7 +187,6 @@ TabuSearchSolution TabuSearch::solve(
     int moves_evaluated = 0;
     int tabu_overrides = 0;
     int stagnation_counter = 0;
-    const int stagnation_threshold = std::max(50, n);
 
     // Główna pętla Tabu Search
     while (iteration < max_iterations) {
@@ -226,7 +256,8 @@ TabuSearchSolution TabuSearch::solve(
         }
 
         uint64_t move_hash = hashMove(best_move.i, best_move.j);
-        addToTabu(tabu_list, move_hash, iteration, actual_tenure);
+        // Przekazujemy obliczony, konkretny limit rozmiaru (calculated_max_size_limit)
+        addToTabu(tabu_list, move_hash, iteration, actual_tenure, calculated_max_size_limit);
 
         if (aspiration_applied) {
             tabu_overrides++;
@@ -256,6 +287,8 @@ TabuSearchSolution TabuSearch::solve(
     result.iterations = iteration;
     result.moves_evaluated = moves_evaluated;
     result.tabu_overrides = tabu_overrides;
+    result.max_tabu_size = max_tabu_size;
+    result.stagnation_threshold = stagnation_threshold;
 
     return result;
 }

@@ -2,13 +2,13 @@
 // TSP Benchmark Suite - Main Entry Point
 //
 
-#include "src/config.h"
-#include "src/tester.h"
+#include "config/config.h"
+#include "benchmark/test_runner.h"
 #include <iostream>
 #include <exception>
 
 int main(int argc, char* argv[]) {
-    std::string config_path = "config-fuller.yaml";
+    std::string config_path = "config-proper.yaml";
 
     // Allow custom config path via command line
     if (argc > 1) {
@@ -26,12 +26,12 @@ int main(int argc, char* argv[]) {
 
         std::cout << "✓ Configuration loaded successfully!\n";
         std::cout << "\nReady to run " << config.tests.size()
-                  << " test(s) on " << config.datasets.size()
+                  << " test(s) on " << config.dataset_map.size()
                   << " dataset(s).\n\n";
 
-        // Initialize and run Tester
-        tsp::Tester tester(config);
-        tester.runAll();
+        // Initialize and run test runner
+        tsp::TestRunner runner(config);
+        runner.runAll();
 
         return 0;
 
